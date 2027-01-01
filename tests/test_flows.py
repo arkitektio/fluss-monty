@@ -45,13 +45,28 @@ def action(hash: str, args: list, returns: list, kind: str = "FUNCTION") -> Simp
 
 SEGMENT = ManifestAction(
     alias="segment",
-    action=action("h-seg", [arg("image", PortKind.STRUCTURE, identifier=IMAGE), arg("sigma", PortKind.FLOAT, nullable=True)], [ret("return0", PortKind.STRUCTURE, identifier=IMAGE)]),
+    action=action(
+        "h-seg",
+        [
+            arg("image", PortKind.STRUCTURE, identifier=IMAGE),
+            arg("sigma", PortKind.FLOAT, nullable=True),
+        ],
+        [ret("return0", PortKind.STRUCTURE, identifier=IMAGE)],
+    ),
 )
 MEASURE = ManifestAction(
     alias="measure",
-    action=action("h-measure", [arg("image", PortKind.STRUCTURE, identifier=IMAGE)], [ret("count", PortKind.INT), ret("area", PortKind.FLOAT)]),
+    action=action(
+        "h-measure",
+        [arg("image", PortKind.STRUCTURE, identifier=IMAGE)],
+        [ret("count", PortKind.INT), ret("area", PortKind.FLOAT)],
+    ),
 )
-MOVE = ManifestAction(alias="move_stage", action=action("h-move", [arg("x", PortKind.FLOAT)], []), effect="IRREVERSIBLE")
+MOVE = ManifestAction(
+    alias="move_stage",
+    action=action("h-move", [arg("x", PortKind.FLOAT)], []),
+    effect="IRREVERSIBLE",
+)
 ACTIONS = [SEGMENT, MEASURE, MOVE]
 
 SOURCE = '''"""Segment an image and count what is in it."""
@@ -99,7 +114,17 @@ async def pool():
 
 @pytest.mark.parametrize(
     "annotation",
-    ["int", "float", "str", "bool", "MikroImage", "list[int]", "dict[str, MikroImage]", "list[MikroImage] | None", "dict[str, list[float | None]]"],
+    [
+        "int",
+        "float",
+        "str",
+        "bool",
+        "MikroImage",
+        "list[int]",
+        "dict[str, MikroImage]",
+        "list[MikroImage] | None",
+        "dict[str, list[float | None]]",
+    ],
 )
 def test_annotations_and_ports_round_trip(annotation: str) -> None:
     structures = {"MikroImage": IMAGE}
@@ -119,7 +144,10 @@ def test_structure_class_names() -> None:
 
 
 def test_optional_action_args_become_keyword_only() -> None:
-    assert action_stub(SEGMENT) == "async def segment(image: MikroImage, *, sigma: float | None = ...) -> MikroImage: ..."
+    assert (
+        action_stub(SEGMENT)
+        == "async def segment(image: MikroImage, *, sigma: float | None = ...) -> MikroImage: ..."
+    )
     assert action_stub(MEASURE) == "async def measure(image: MikroImage) -> tuple[int, float]: ..."
     assert action_stub(MOVE) == "async def move_stage(x: float) -> None: ..."
 
@@ -141,26 +169,43 @@ async def test_a_valid_flow_reports_its_ports_and_manifest(pool) -> None:
         ("image", PortKind.STRUCTURE, IMAGE, False, None),
         ("repeats", PortKind.INT, None, False, 1),
     ]
-    assert [(p.key, p.kind) for p in report.returns] == [("return0", PortKind.STRUCTURE), ("return1", PortKind.INT)]
-    assert [(m.alias, m.action_hash, m.effect) for m in report.manifest] == [("segment", "h-seg", "UNKNOWN"), ("measure", "h-measure", "UNKNOWN"), ("move_stage", "h-move", "IRREVERSIBLE")]
+    assert [(p.key, p.kind) for p in report.returns] == [
+        ("return0", PortKind.STRUCTURE),
+        ("return1", PortKind.INT),
+    ]
+    assert [(m.alias, m.action_hash, m.effect) for m in report.manifest] == [
+        ("segment", "h-seg", "UNKNOWN"),
+        ("measure", "h-measure", "UNKNOWN"),
+        ("move_stage", "h-move", "IRREVERSIBLE"),
+    ]
     assert report.runtime.startswith("monty-")
 
 
 @pytest.mark.asyncio
 async def test_an_optional_parameter_is_a_nullable_port(pool) -> None:
-    report = await validate_python_flow("async def main(n: int | None = None) -> None:\n    pass\n", pool=pool)
+    report = await validate_python_flow(
+        "async def main(n: int | None = None) -> None:\n    pass\n", pool=pool
+    )
     assert report.ok, report.diagnostics
     assert report.args[0].nullable and report.returns == []
     # The checker holds the signature to its annotation: `int = None` is not `int | None`.
-    report = await validate_python_flow("async def main(n: int = None) -> None:\n    pass\n", pool=pool)
+    report = await validate_python_flow(
+        "async def main(n: int = None) -> None:\n    pass\n", pool=pool
+    )
     assert not report.ok and "invalid-parameter-default" in report.diagnostics[0].message
 
 
 @pytest.mark.parametrize(
     "source, message",
     [
-        ("async def main(image: MikroImage) -> MikroImage:\n    return await delete_everything(image)\n", "delete_everything"),
-        ("async def main(image: MikroImage) -> str:\n    return await measure(image)\n", "invalid-return-type"),
+        (
+            "async def main(image: MikroImage) -> MikroImage:\n    return await delete_everything(image)\n",
+            "delete_everything",
+        ),
+        (
+            "async def main(image: MikroImage) -> str:\n    return await measure(image)\n",
+            "invalid-return-type",
+        ),
         ("async def main(x: int) -> int:\n    return await segment(x)\n", "invalid-argument-type"),
         ("print('side effect')\nasync def main() -> None:\n    pass\n", "module level"),
         ("def main() -> None:\n    pass\n", "async def"),
@@ -170,7 +215,18 @@ async def test_an_optional_parameter_is_a_nullable_port(pool) -> None:
         ("async def main(*xs: int) -> None:\n    pass\n", "named parameters only"),
         ("async def main( -> None:\n", "Syntax error"),
     ],
-    ids=["unknown-name", "return-type", "argument-type", "top-level-code", "sync-main", "no-main", "unannotated", "unsupported-type", "varargs", "syntax"],
+    ids=[
+        "unknown-name",
+        "return-type",
+        "argument-type",
+        "top-level-code",
+        "sync-main",
+        "no-main",
+        "unannotated",
+        "unsupported-type",
+        "varargs",
+        "syntax",
+    ],
 )
 @pytest.mark.asyncio
 async def test_invalid_flows_are_rejected(pool, source: str, message: str) -> None:
@@ -181,28 +237,53 @@ async def test_invalid_flows_are_rejected(pool, source: str, message: str) -> No
 
 @pytest.mark.asyncio
 async def test_generator_actions_and_duplicate_aliases_are_rejected(pool) -> None:
-    stream = ManifestAction(alias="stream", action=action("h-gen", [], [ret("return0", PortKind.INT)], kind="GENERATOR"))
-    report = await validate_python_flow("async def main() -> None:\n    pass\n", [stream], pool=pool)
+    stream = ManifestAction(
+        alias="stream", action=action("h-gen", [], [ret("return0", PortKind.INT)], kind="GENERATOR")
+    )
+    report = await validate_python_flow(
+        "async def main() -> None:\n    pass\n", [stream], pool=pool
+    )
     assert not report.ok and "FUNCTION" in report.diagnostics[0].message
-    report = await validate_python_flow("async def main() -> None:\n    pass\n", [SEGMENT, SEGMENT], pool=pool)
+    report = await validate_python_flow(
+        "async def main() -> None:\n    pass\n", [SEGMENT, SEGMENT], pool=pool
+    )
     assert not report.ok and "unique" in report.diagnostics[0].message
 
 
 # --- runs --------------------------------------------------------------------------------
 
 
-async def _run(pool, source: str = SOURCE, kwargs: dict | None = None, caller: Recorder | None = None, **options: Any) -> tuple[dict, Recorder]:
+async def _run(
+    pool,
+    source: str = SOURCE,
+    kwargs: dict | None = None,
+    caller: Recorder | None = None,
+    **options: Any,
+) -> tuple[dict, Recorder]:
     report = await validate_python_flow(source, ACTIONS, pool=pool)
     assert report.ok, report.diagnostics
     caller = caller or Recorder()
-    returns = await arun_python_flow(source, kwargs or {}, ACTIONS, caller, args=report.args, returns=report.returns, pool=pool, **options)
+    returns = await arun_python_flow(
+        source,
+        kwargs or {},
+        ACTIONS,
+        caller,
+        args=report.args,
+        returns=report.returns,
+        pool=pool,
+        **options,
+    )
     return returns, caller
 
 
 @pytest.mark.asyncio
 async def test_a_run_calls_its_actions_and_packs_its_returns(pool) -> None:
     printed: list[str] = []
-    returns, caller = await _run(pool, kwargs={"image": "img-1", "repeats": 2}, print_callback=lambda stream, text: printed.append(text))
+    returns, caller = await _run(
+        pool,
+        kwargs={"image": "img-1", "repeats": 2},
+        print_callback=lambda stream, text: printed.append(text),
+    )
     assert returns == {"return0": "img-1-mask", "return1": 7}
     assert [(alias, kwargs) for alias, kwargs, _ in caller.calls] == [
         ("segment", {"image": "img-1", "sigma": 1.5}),
@@ -225,10 +306,26 @@ async def test_gathered_calls_run_concurrently(pool) -> None:
     "source, kwargs, expected",
     [
         ("async def main() -> None:\n    await move_stage(1.0)\n", {}, {}),
-        ("async def main(image: MikroImage) -> MikroImage:\n    return await segment(image)\n", {"image": "img"}, {"return0": "img-mask"}),
-        ("async def main(image: MikroImage) -> tuple[int, float]:\n    return await measure(image)\n", {"image": "img"}, {"return0": 7, "return1": 12.5}),
+        (
+            "async def main(image: MikroImage) -> MikroImage:\n    return await segment(image)\n",
+            {"image": "img"},
+            {"return0": "img-mask"},
+        ),
+        (
+            "async def main(image: MikroImage) -> tuple[int, float]:\n    return await measure(image)\n",
+            {"image": "img"},
+            {"return0": 7, "return1": 12.5},
+        ),
+        (
+            (
+                "from dataclasses import dataclass\n\n@dataclass\nclass Measured:\n    masks: list[MikroImage]\n    area: int\n\n"
+                "async def main(image: MikroImage) -> Measured:\n    area, _ = await measure(image)\n    return Measured(masks=[await segment(image)], area=area)\n"
+            ),
+            {"image": "img"},
+            {"masks": ["img-mask"], "area": 7},
+        ),
     ],
-    ids=["none", "one", "several"],
+    ids=["none", "one", "several", "named"],
 )
 @pytest.mark.asyncio
 async def test_returns_unwrap_and_pack(pool, source: str, kwargs: dict, expected: dict) -> None:
@@ -275,12 +372,25 @@ async def test_a_run_rechecks_the_source_against_the_manifest_it_is_given(pool) 
 @pytest.mark.asyncio
 async def test_the_sandbox_has_no_host_filesystem(pool) -> None:
     """`open` is not even a name a flow can check against; nor does a run bind any OS access."""
-    report = await validate_python_flow("async def main() -> str:\n    return open('/etc/hostname').read()\n", ACTIONS, pool=pool)
+    report = await validate_python_flow(
+        "async def main() -> str:\n    return open('/etc/hostname').read()\n", ACTIONS, pool=pool
+    )
     assert not report.ok and "`open`" in report.diagnostics[0].message
-    report = await validate_python_flow("import os\n\nasync def main() -> list[str]:\n    return os.listdir('/')\n", ACTIONS, pool=pool)
+    report = await validate_python_flow(
+        "import os\n\nasync def main() -> list[str]:\n    return os.listdir('/')\n",
+        ACTIONS,
+        pool=pool,
+    )
     assert report.ok, report.diagnostics
     with pytest.raises(PythonFlowError, match="PermissionError"):
-        await arun_python_flow("import os\n\nasync def main() -> list[str]:\n    return os.listdir('/')\n", {}, ACTIONS, Recorder(), returns=report.returns, pool=pool)
+        await arun_python_flow(
+            "import os\n\nasync def main() -> list[str]:\n    return os.listdir('/')\n",
+            {},
+            ACTIONS,
+            Recorder(),
+            returns=report.returns,
+            pool=pool,
+        )
 
 
 # --- resuming: call keys and a fixed sandbox ----------------------------------------------
@@ -360,13 +470,14 @@ async def test_an_alias_may_not_shadow_the_entrypoint_or_a_structure(pool) -> No
         assert not report.ok and "shadow" in report.diagnostics[0].message, alias
 
 
-
-
 def test_a_sync_caller_gets_the_same_report() -> None:
     """The server validates in a synchronous mutation."""
     report = validate_python_flow_sync(SOURCE, ACTIONS)
     assert report.ok, report.diagnostics
-    assert [(port.key, port.kind) for port in report.returns] == [("return0", PortKind.STRUCTURE), ("return1", PortKind.INT)]
+    assert [(port.key, port.kind) for port in report.returns] == [
+        ("return0", PortKind.STRUCTURE),
+        ("return1", PortKind.INT),
+    ]
     broken = validate_python_flow_sync(SOURCE.replace("measure(", "count("), ACTIONS)
     assert not broken.ok and "count" in broken.diagnostics[0].message
 
@@ -375,7 +486,9 @@ def test_a_sync_caller_gets_the_same_report() -> None:
 async def test_checking_a_source_is_bounded(pool) -> None:
     """Defining the source evaluates its defaults: on a server, someone else's code."""
     source = "def spin(x: int = sum(range(10**12))) -> int:\n    return x\n\n\nasync def main() -> None:\n    return None\n"
-    report = await validate_python_flow(source, ACTIONS, pool=pool, limits={"max_feed_duration_secs": 0.3})
+    report = await validate_python_flow(
+        source, ACTIONS, pool=pool, limits={"max_feed_duration_secs": 0.3}
+    )
     assert not report.ok and "time limit" in report.diagnostics[0].message
 
 
@@ -384,7 +497,10 @@ def test_each_type_error_is_a_diagnostic_on_its_line() -> None:
     report = validate_python_flow_sync(source, ACTIONS)
     assert not report.ok
     assert sorted({d.line for d in report.diagnostics}) == [2, 3]
-    assert "segment" in report.diagnostics[0].message and "flow.py" not in report.diagnostics[0].message
+    assert (
+        "segment" in report.diagnostics[0].message
+        and "flow.py" not in report.diagnostics[0].message
+    )
 
 
 def test_a_definition_that_raises_is_a_diagnostic_on_its_line() -> None:
@@ -392,3 +508,60 @@ def test_a_definition_that_raises_is_a_diagnostic_on_its_line() -> None:
     report = validate_python_flow_sync(source, ACTIONS)
     assert not report.ok
     assert report.diagnostics[0].line == 1 and "ZeroDivisionError" in report.diagnostics[0].message
+
+
+class Takt:
+    """Answers a call as rekuest does a workflow's: a call made before, at once and as it ended."""
+
+    def __init__(self) -> None:
+        self.ended: dict[str, Any] = {}
+        self.taken: dict[str, Any] = {}
+        self.claimed: set[str] = set()
+
+    async def call(self, entry: ManifestAction, kwargs: dict, call_key: str) -> dict:
+        self.claimed.add(call_key)
+        if call_key not in self.ended:
+            await asyncio.sleep(0.03 if entry.alias == "measure" else 0.01)
+            self.ended[call_key] = (
+                RuntimeError("offline")
+                if entry.alias == "measure"
+                else {"return0": f"{kwargs['image']}-mask"}
+            )
+        else:
+            # Made again, the failure is known first: what the first run waited for, comes after.
+            await asyncio.sleep(0 if isinstance(self.ended[call_key], Exception) else 0.005)
+        ended = self.ended[call_key]
+        if isinstance(ended, Exception):
+            raise ended
+        return ended
+
+    async def record(self, fn: Any, key: str) -> Any:
+        if key not in self.taken:
+            self.taken[key] = await fn()
+        return self.taken[key]
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_run_is_handed_its_results_in_the_first_runs_order(pool) -> None:
+    """Resumed, the failure is known at once; the flow is still told of it only where it was."""
+    source = (
+        "import asyncio\n\n"
+        "async def chain(image: MikroImage) -> MikroImage:\n"
+        "    return await segment(await segment(await segment(image)))\n\n"
+        "async def main(image: MikroImage) -> str:\n"
+        "    try:\n"
+        "        await asyncio.gather(chain(image), measure(image))\n"
+        "    except Exception:\n"
+        "        return 'failed'\n"
+        "    return 'done'\n"
+    )
+    takt = Takt()
+    first = await arun_python_flow(
+        source, {"image": "img"}, ACTIONS, takt.call, pool=pool, record=takt.record
+    )
+    made, takt.claimed = set(takt.claimed), set()
+    again = await arun_python_flow(
+        source, {"image": "img"}, ACTIONS, takt.call, pool=pool, record=takt.record
+    )
+    assert again == first
+    assert takt.claimed == made, "a resumed run makes every call the first one made, and no other"

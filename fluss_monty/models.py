@@ -27,7 +27,9 @@ class PortKind(str, Enum):
 
 
 #: Kinds that carry a structure ``identifier`` (``@package/key``).
-STRUCTURE_KINDS = frozenset({PortKind.STRUCTURE.value, PortKind.MEMORY_STRUCTURE.value, PortKind.INTERFACE.value})
+STRUCTURE_KINDS = frozenset(
+    {PortKind.STRUCTURE.value, PortKind.MEMORY_STRUCTURE.value, PortKind.INTERFACE.value}
+)
 
 
 class HasKind(Protocol):

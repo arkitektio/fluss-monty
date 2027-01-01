@@ -12,19 +12,22 @@ their siblings' results allow, so a key cannot count calls in arrival order -- t
 one action could trade keys, and each would be answered with the other's result. A key is
 the action, its arguments, and how often that exact call was made before: interleaving can
 only swap identical calls, and a call whose arguments changed is a new one.
+
+A run made again gets its results at once, where the first run got them one by one. It
+takes the same path only if it is handed them in the same order: given a ``record``, the
+:class:`~fluss_monty.driver.Driver` keeps that order.
 """
 
 import asyncio
-import collections
 import dataclasses
-import hashlib
-import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 import pydantic_monty
 
+from fluss_monty.driver import Driver, Recorder, Started
+from fluss_monty.keys import CallKeys
 from fluss_monty.manifest import (
     ManifestAction,
     bind_arguments,
@@ -59,7 +62,12 @@ class PythonFlowLimits:
     def resource_limits(self) -> pydantic_monty.ResourceLimits:
         """These limits as Monty takes them."""
         limits: pydantic_monty.ResourceLimits = {"max_suspensions": self.max_suspensions}
-        for field in ("max_memory", "max_feed_duration_secs", "max_turn_duration_secs", "max_recursion_depth"):
+        for field in (
+            "max_memory",
+            "max_feed_duration_secs",
+            "max_turn_duration_secs",
+            "max_recursion_depth",
+        ):
             value = getattr(self, field)
             if value is not None:
                 limits[field] = value  # type: ignore[literal-required]
@@ -79,63 +87,34 @@ class ActionCallError(RuntimeError):
     """An action the flow called failed; raised inside the sandbox, where the flow may catch it."""
 
 
-class CallKeys:
-    """The call keys of one run: ``alias:digest:n``, the ``n``-th call of that alias with those arguments."""
-
-    def __init__(self) -> None:
-        """No call made yet."""
-        self._made: collections.Counter[tuple[str, str]] = collections.Counter()
-
-    def next(self, alias: str, kwargs: Mapping[str, Any]) -> str:
-        """The key of this call (wire values, so JSON is their canonical form)."""
-        canonical = json.dumps(kwargs, sort_keys=True, separators=(",", ":"), default=str)
-        digest = hashlib.sha256(canonical.encode()).hexdigest()[:16]
-        self._made[(alias, digest)] += 1
-        return f"{alias}:{digest}:{self._made[(alias, digest)]}"
-
-
-def _host_function(entry: ManifestAction, call: Caller, keys: CallKeys, inflight: set["asyncio.Task[Any]"]) -> Callable[..., Awaitable[Any]]:
-    async def host(*args: Any, **kwargs: Any) -> Any:  # noqa: ANN401 -- the stub types them
-        bound = bind_arguments(entry, args, kwargs)
-        call_key = keys.next(entry.alias, bound)
-        current = asyncio.current_task()
-        if current is not None:
-            inflight.add(current)
-        try:
-            returns = await call(entry, bound, call_key)
-        except Exception as error:
-            raise ActionCallError(f"{entry.alias} failed: {error}") from error
-        finally:
-            inflight.discard(current)  # type: ignore[arg-type]
-        return unwrap_returns(entry, dict(returns) if returns is not None else None)
-
-    host.__name__ = entry.alias
-    return host
+async def _answered_by_the_driver(*_args: Any, **_kwargs: Any) -> None:  # noqa: ANN401
+    """Names a host function in the sandbox; the driver answers its calls itself."""
 
 
 def _signature(ports: Sequence[PortLike]) -> list[tuple[str, str, str | None, bool]]:
     """What must agree between a stored and a derived port list (top level)."""
-    return [(port.key, kind_of(port), getattr(port, "identifier", None), bool(getattr(port, "nullable", False))) for port in ports]
+    return [
+        (
+            port.key,
+            kind_of(port),
+            getattr(port, "identifier", None),
+            bool(getattr(port, "nullable", False)),
+        )
+        for port in ports
+    ]
 
 
 def pack_returns(value: Any, ports: Sequence[PortLike]) -> dict[str, Any]:  # noqa: ANN401 -- what the entrypoint returned
     """The entrypoint's return value as the returns dict (the inverse of the stub convention)."""
     if not ports:
         return {}
+    if isinstance(value, pydantic_monty.MontyClassProxy):
+        return {port.key: value.attributes[port.key] for port in ports}
     if len(ports) == 1:
         return {ports[0].key: value}
     if not isinstance(value, (tuple, list)) or len(value) != len(ports):
         raise PythonFlowError(f"The entrypoint must return {len(ports)} values, got {value!r}")
     return {port.key: item for port, item in zip(ports, value)}
-
-
-async def _acancel_inflight(inflight: set["asyncio.Task[Any]"]) -> None:
-    """Cancel the calls still in flight and wait until each has ended."""
-    pending = list(inflight)
-    for task in pending:
-        task.cancel()
-    if pending:
-        await asyncio.shield(asyncio.gather(*pending, return_exceptions=True))
 
 
 async def arun_python_flow(
@@ -151,12 +130,16 @@ async def arun_python_flow(
     limits: PythonFlowLimits | None = None,
     print_callback: PrintCallback | None = None,
     os_policy: pydantic_monty.OSPolicy | None = None,
+    record: Recorder | None = None,
+    fatal: tuple[type[BaseException], ...] = (),
 ) -> dict[str, Any]:
     """Run ``entrypoint(**kwargs)`` of ``source`` with ``actions`` bound; its returns by port key.
 
     ``args``/``returns`` are the flow's stored ports: the structures they name are typed in the
     stubs, and ``returns`` names the keys of the result. ``os_policy`` is the sandbox's clock and
     ``random`` policy: a fixed seed makes a run made again make the same calls (and find them).
+    ``record`` keeps the order the run is handed its results in (``task.arecord``), and a call
+    failing with a ``fatal`` error ends the run where the flow cannot catch it.
     """
     if pool is None:
         async with pydantic_monty.AsyncMonty(min_processes=1, max_processes=1) as own_pool:
@@ -172,6 +155,8 @@ async def arun_python_flow(
                 limits=limits,
                 print_callback=print_callback,
                 os_policy=os_policy,
+                record=record,
+                fatal=fatal,
             )
 
     check_manifest(actions, reserved=[entrypoint])
@@ -181,15 +166,33 @@ async def arun_python_flow(
         derived_args, derived_returns = analyse(source, entrypoint, classes)
     except SourceError as error:
         raise PythonFlowError(f"The flow's source does not validate: {error}") from error
-    for stored, derived, side in ((args, derived_args, "arguments"), (returns, derived_returns, "returns")):
+    for stored, derived, side in (
+        (args, derived_args, "arguments"),
+        (returns, derived_returns, "returns"),
+    ):
         if stored and _signature(stored) != _signature(derived):
-            raise PythonFlowError(f"The flow's stored {side} {_signature(stored)} do not match its source's {_signature(derived)}")
+            raise PythonFlowError(
+                f"The flow's stored {side} {_signature(stored)} do not match its source's {_signature(derived)}"
+            )
     keys = CallKeys()
-    # Monty leaves the calls in flight when a feed ends early (cancelled, or the flow raised
-    # past them): the run cancels them itself, so no child task outlives its run.
-    inflight: set[asyncio.Task[Any]] = set()
-    external_lookup = {entry.alias: _host_function(entry, call, keys, inflight) for entry in actions}
-    printer = print_callback or (lambda stream, text: logger.info("[%s] %s", stream, text.rstrip("\n")))
+    by_alias = {entry.alias: entry for entry in actions}
+
+    def begin(function: str, given: Sequence[Any], named: Mapping[str, Any]) -> Started:
+        entry = by_alias[function]
+        bound = bind_arguments(entry, tuple(given), dict(named))
+        call_key = keys.next(entry.alias, bound)
+
+        def finish(returns: Mapping[str, Any] | None, error: BaseException | None) -> Any:  # noqa: ANN401 -- the stub types it
+            if error is not None:
+                raise ActionCallError(f"{entry.alias} failed: {error}") from error
+            return unwrap_returns(entry, dict(returns) if returns is not None else None)
+
+        return Started(call_key, asyncio.ensure_future(call(entry, bound, call_key)), finish)
+
+    driver = Driver(begin, keys, record, fatal)
+    printer = print_callback or (
+        lambda stream, text: logger.info("[%s] %s", stream, text.rstrip("\n"))
+    )
 
     async with pool.checkout(
         script_name=SCRIPT_NAME,
@@ -197,26 +200,30 @@ async def arun_python_flow(
         type_check=True,
         type_check_stubs=stubs,
         type_check_format="concise",
-        os_policy=os_policy,
+        # A sleep is a pause the run is handed back in order, like a call.
+        os_policy={**(os_policy or {}), "sleep": "call_host"},
     ) as session:
         try:
             await session.feed_run(source, print_callback=printer)
         except (pydantic_monty.MontyTypingError, pydantic_monty.MontySyntaxError) as error:
-            raise PythonFlowError(f"The flow does not check against its manifest:\n{error.display()}") from error
+            raise PythonFlowError(
+                f"The flow does not check against its manifest:\n{error.display()}"
+            ) from error
         except pydantic_monty.MontyRuntimeError as error:
             raise PythonFlowError(str(error), traceback=error.display()) from error
 
         try:
-            value = await session.feed_run(
+            paused = await session.feed_start(
                 f"await {entrypoint}(**{_KWARGS})",
                 inputs={_KWARGS: dict(kwargs)},
-                external_lookup=external_lookup,
+                external_lookup=dict.fromkeys(by_alias, _answered_by_the_driver),
                 print_callback=printer,
                 skip_type_check=True,
             )
+            value = (await driver.drive(paused)).output
         except pydantic_monty.MontyRuntimeError as error:
             raise PythonFlowError(str(error), traceback=error.display()) from error
         finally:
-            await _acancel_inflight(inflight)
+            await driver.stop()
 
     return pack_returns(value, derived_returns)

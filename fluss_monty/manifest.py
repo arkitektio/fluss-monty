@@ -57,10 +57,14 @@ def check_action(entry: ManifestAction) -> None:
     if not is_parameter_name(entry.alias):
         raise ManifestError(f"The alias {entry.alias!r} is not a Python identifier")
     if kind_of(entry.action) != "FUNCTION":
-        raise ManifestError(f"{entry.alias} is a {entry.action.kind} action; a Python flow can only call FUNCTION actions")
+        raise ManifestError(
+            f"{entry.alias} is a {entry.action.kind} action; a Python flow can only call FUNCTION actions"
+        )
     for port in entry.action.args:
         if not is_parameter_name(port.key):
-            raise ManifestError(f"{entry.alias} has an argument {port.key!r} that is not a Python identifier")
+            raise ManifestError(
+                f"{entry.alias} has an argument {port.key!r} that is not a Python identifier"
+            )
 
 
 #: Names an alias would shadow: the stubs' own, and what flows import.
@@ -73,7 +77,10 @@ def check_manifest(entries: Sequence[ManifestAction], reserved: Iterable[str] = 
     duplicates = sorted({alias for alias in aliases if aliases.count(alias) > 1})
     if duplicates:
         raise ManifestError(f"Aliases must be unique; duplicated: {', '.join(duplicates)}")
-    shadowing = sorted(set(aliases) & (RESERVED_ALIASES | set(reserved) | set(structure_classes(manifest_identifiers(entries)))))
+    shadowing = sorted(
+        set(aliases)
+        & (RESERVED_ALIASES | set(reserved) | set(structure_classes(manifest_identifiers(entries))))
+    )
     if shadowing:
         raise ManifestError(f"Aliases would shadow names the flow needs: {', '.join(shadowing)}")
     for entry in entries:
@@ -113,14 +120,19 @@ def manifest_identifiers(entries: Iterable[ManifestAction]) -> set[str]:
     return found
 
 
-def build_stubs(entries: Sequence[ManifestAction], identifiers: Iterable[str] = ()) -> tuple[str, dict[str, str]]:
+def build_stubs(
+    entries: Sequence[ManifestAction], identifiers: Iterable[str] = ()
+) -> tuple[str, dict[str, str]]:
     """The stub source for these actions, and the structure class name -> identifier map.
 
     ``identifiers`` adds structures the entrypoint uses that no action mentions.
     """
     classes = structure_classes(manifest_identifiers(entries) | set(identifiers))
     lines = ["from typing import Any", ""]
-    lines += [f"class {name}(str):\n    \"\"\"A {identifier} (its ID).\"\"\"\n" for name, identifier in classes.items()]
+    lines += [
+        f'class {name}(str):\n    """A {identifier} (its ID)."""\n'
+        for name, identifier in classes.items()
+    ]
     lines += [action_stub(entry) for entry in entries]
     return "\n".join(lines) + "\n", classes
 
@@ -128,16 +140,27 @@ def build_stubs(entries: Sequence[ManifestAction], identifiers: Iterable[str] = 
 def manifest_entries(entries: Sequence[ManifestAction]) -> list[ManifestEntry]:
     """The manifest a flow is stored with."""
     return [
-        ManifestEntry(alias=entry.alias, action_hash=str(entry.action.hash), effect=str(getattr(entry.effect, "value", entry.effect)), app=entry.app, key=entry.key, version=entry.version)
+        ManifestEntry(
+            alias=entry.alias,
+            action_hash=str(entry.action.hash),
+            effect=str(getattr(entry.effect, "value", entry.effect)),
+            app=entry.app,
+            key=entry.key,
+            version=entry.version,
+        )
         for entry in entries
     ]
 
 
-def bind_arguments(entry: ManifestAction, args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
+def bind_arguments(
+    entry: ManifestAction, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> dict[str, Any]:
     """A call's positional and keyword arguments as the action's kwargs (the stub's convention)."""
     positional = positional_keys(entry.action)
     if len(args) > len(positional):
-        raise TypeError(f"{entry.alias}() takes {len(positional)} positional arguments but {len(args)} were given")
+        raise TypeError(
+            f"{entry.alias}() takes {len(positional)} positional arguments but {len(args)} were given"
+        )
     bound = dict(zip(positional, args))
     known = {port.key for port in entry.action.args}
     for key, value in kwargs.items():

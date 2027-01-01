@@ -69,13 +69,28 @@ def _is_literal(node: ast.expr | None) -> bool:
 def check_module(module: ast.Module) -> None:
     """Only imports, definitions, a docstring and literal bindings at module level."""
     for index, node in enumerate(module.body):
-        if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if isinstance(
+            node, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
             continue
-        if isinstance(node, ast.Expr) and index == 0 and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+        if (
+            isinstance(node, ast.Expr)
+            and index == 0
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
             continue
-        if isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets) and _is_literal(node.value):
+        if (
+            isinstance(node, ast.Assign)
+            and all(isinstance(t, ast.Name) for t in node.targets)
+            and _is_literal(node.value)
+        ):
             continue
-        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and _is_literal(node.value):
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and _is_literal(node.value)
+        ):
             continue
         raise SourceError(
             f"Only imports, functions, classes and literal constants may appear at module level, not `{ast.unparse(node).splitlines()[0]}`",
@@ -89,11 +104,16 @@ def find_entrypoint(module: ast.Module, entrypoint: str) -> ast.AsyncFunctionDef
         if isinstance(node, ast.AsyncFunctionDef) and node.name == entrypoint:
             return node
         if isinstance(node, ast.FunctionDef) and node.name == entrypoint:
-            raise SourceError(f"{entrypoint}() must be `async def`, so it can await the actions it calls", node.lineno)
+            raise SourceError(
+                f"{entrypoint}() must be `async def`, so it can await the actions it calls",
+                node.lineno,
+            )
     raise SourceError(f"The source defines no `async def {entrypoint}(...)`")
 
 
-def analyse(source: str, entrypoint: str, structures: dict[str, str]) -> tuple[list[Port], list[Port]]:
+def analyse(
+    source: str, entrypoint: str, structures: dict[str, str]
+) -> tuple[list[Port], list[Port]]:
     """Shape-check the source and read its entrypoint's ports (host side, no execution)."""
     try:
         module = ast.parse(source, filename=SCRIPT_NAME)
@@ -102,7 +122,7 @@ def analyse(source: str, entrypoint: str, structures: dict[str, str]) -> tuple[l
     check_module(module)
     function = find_entrypoint(module, entrypoint)
     try:
-        return signature_to_ports(function, structures)
+        return signature_to_ports(function, structures, module)
     except AnnotationError as error:
         raise SourceError(str(error), error.line) from error
 
@@ -114,8 +134,12 @@ _CONCISE = re.compile(rf"^{re.escape(SCRIPT_NAME)}:(\d+):\d+: (.+)$")
 def _diagnostics(error: pydantic_monty.MontyError) -> list[Diagnostic]:
     """A check's failure as one diagnostic per problem, each on its line where the checker says."""
     if isinstance(error, pydantic_monty.MontyRuntimeError):
-        frames = error.traceback()  # a session names its feeds `<python-input-N>`: the source is the only one
-        return [Diagnostic(message=error.display("type-msg"), line=frames[-1].line if frames else None)]
+        frames = (
+            error.traceback()
+        )  # a session names its feeds `<python-input-N>`: the source is the only one
+        return [
+            Diagnostic(message=error.display("type-msg"), line=frames[-1].line if frames else None)
+        ]
     display = getattr(error, "display", None)
     text = str(display() if callable(display) else error)
     found = [match for match in (_CONCISE.match(line) for line in text.splitlines()) if match]
@@ -140,7 +164,12 @@ def _prepare(
     return report, None
 
 
-def _finish(report: ValidationReport, ports: tuple[list[Port], list[Port]], actions: Sequence[ManifestAction], diagnostics: list[Diagnostic]) -> ValidationReport:
+def _finish(
+    report: ValidationReport,
+    ports: tuple[list[Port], list[Port]],
+    actions: Sequence[ManifestAction],
+    diagnostics: list[Diagnostic],
+) -> ValidationReport:
     if diagnostics:
         report.diagnostics.extend(diagnostics)
         return report
@@ -167,7 +196,9 @@ async def validate_python_flow(
     report, ports = _prepare(source, actions, entrypoint, structures)
     if ports is None:
         return report
-    return _finish(report, ports, actions, await type_check(source, report.stubs, pool=pool, limits=limits))
+    return _finish(
+        report, ports, actions, await type_check(source, report.stubs, pool=pool, limits=limits)
+    )
 
 
 def validate_python_flow_sync(
@@ -183,18 +214,34 @@ def validate_python_flow_sync(
     report, ports = _prepare(source, actions, entrypoint, structures)
     if ports is None:
         return report
-    return _finish(report, ports, actions, type_check_sync(source, report.stubs, pool=pool, limits=limits))
+    return _finish(
+        report, ports, actions, type_check_sync(source, report.stubs, pool=pool, limits=limits)
+    )
 
 
-_CHECK_ERRORS = (pydantic_monty.MontyTypingError, pydantic_monty.MontySyntaxError, pydantic_monty.MontyRuntimeError)
+_CHECK_ERRORS = (
+    pydantic_monty.MontyTypingError,
+    pydantic_monty.MontySyntaxError,
+    pydantic_monty.MontyRuntimeError,
+)
 
 
 def _checkout_options(stubs: str, limits: pydantic_monty.ResourceLimits) -> dict:
-    return {"script_name": SCRIPT_NAME, "limits": limits, "type_check": True, "type_check_stubs": stubs, "type_check_format": "concise"}
+    return {
+        "script_name": SCRIPT_NAME,
+        "limits": limits,
+        "type_check": True,
+        "type_check_stubs": stubs,
+        "type_check_format": "concise",
+    }
 
 
 async def type_check(
-    source: str, stubs: str, *, pool: pydantic_monty.AsyncMonty | None = None, limits: pydantic_monty.ResourceLimits = CHECK_LIMITS
+    source: str,
+    stubs: str,
+    *,
+    pool: pydantic_monty.AsyncMonty | None = None,
+    limits: pydantic_monty.ResourceLimits = CHECK_LIMITS,
 ) -> list[Diagnostic]:
     """Type-check (and define) the source in a fresh session; the problems, if any."""
     if pool is None:
@@ -209,7 +256,11 @@ async def type_check(
 
 
 def type_check_sync(
-    source: str, stubs: str, *, pool: pydantic_monty.Monty | None = None, limits: pydantic_monty.ResourceLimits = CHECK_LIMITS
+    source: str,
+    stubs: str,
+    *,
+    pool: pydantic_monty.Monty | None = None,
+    limits: pydantic_monty.ResourceLimits = CHECK_LIMITS,
 ) -> list[Diagnostic]:
     """:func:`type_check` for synchronous callers."""
     if pool is None:
